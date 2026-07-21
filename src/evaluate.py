@@ -1,0 +1,143 @@
+import argparse
+from io import BytesIO
+import json
+import yaml
+import requests
+from PIL import Image
+import torch
+from datasets import load_dataset
+from tqdm import tqdm
+
+from model import load_model_and_processor
+
+
+def load_config(config_path):
+    with open(config_path, "r", encoding="utf-8") as f:
+        return yaml.safe_load(f)
+
+
+def _load_image(image_data):
+    """Загрузка изображения (URL или PIL)"""
+    if isinstance(image_data, str):
+        try:
+            response = requests.get(image_data, timeout=10)
+            return Image.open(BytesIO(response.content)).convert("RGB")
+        except (requests.RequestException, OSError):
+            return Image.new("RGB", (224, 224), color="white")
+    elif isinstance(image_data, Image.Image):
+        return image_data.convert("RGB")
+    return Image.new("RGB", (224, 224), color="white")
+
+
+def normalize_answer(text):
+    """Приведение ответа к нижнему регистру и очистка от лишних символов"""
+    return text.strip().lower().rstrip(".")
+
+
+def evaluate_model(model, processor, dataset_name, split="test", max_samples=None):
+    # Если сплит 'test' недоступен в датасете, заменяем на 'validation' или 'train'
+    try:
+        dataset = load_dataset(dataset_name, split=split)
+    except Exception:
+        dataset = load_dataset(dataset_name, split="validation" if split == "test" else "train")
+
+    if max_samples and max_samples < len(dataset):
+        dataset = dataset.select(range(max_samples))
+
+    predictions = []
+    references = []
+    correct_count = 0
+
+    for item in tqdm(dataset, desc=f"Evaluating {dataset_name}"):
+        # Извлекаем текст вопроса и эталонный ответ
+        question = item.get("question", item.get("text", item.get("prompt", "")))
+        reference = item.get("answer", item.get("label", item.get("ground_truth", "")))
+
+        # Извлекаем картинку
+        image = None
+        if "image" in item and item["image"] is not None:
+            image = _load_image(item["image"])
+        else:
+            image = Image.new("RGB", (224, 224), color="white")
+
+        # Форматируем промпт
+        formatted_prompt = f"USER: <image>\n{question}\nASSISTANT:"
+
+        # Готовим мультимодальные тензоры
+        inputs = processor(
+            text=formatted_prompt,
+            images=image,
+            return_tensors="pt"
+        ).to(model.device)
+
+        prompt_len = inputs["input_ids"].shape[1]
+
+        with torch.no_grad():
+            outputs = model.generate(**inputs, max_new_tokens=50)
+            # Отрезаем входной промпт, оставляя только новые сгенерированные токены
+            generated_tokens = outputs[0][prompt_len:]
+            prediction = processor.decode(generated_tokens, skip_special_tokens=True)
+
+        norm_pred = normalize_answer(prediction)
+        norm_ref = normalize_answer(str(reference))
+
+        # Непосредственная проверка правильности
+        # Чекнем вхождение для гибкости (например, "красный" внутри "на фото красный шар")
+        is_correct = (norm_ref == norm_pred) or (norm_ref in norm_pred)
+        if is_correct:
+            correct_count += 1
+
+        predictions.append(prediction)
+        references.append(reference)
+
+    accuracy = correct_count / len(dataset) if len(dataset) > 0 else 0.0
+
+    return {
+        "accuracy": accuracy,
+        "predictions": predictions,
+        "references": references
+    }
+
+
+def save_results(results, output_path):
+    with open(output_path, "w", encoding="utf-8") as f:
+        json.dump(results, f, ensure_ascii=False, indent=2)
+    print(f"Results saved to {output_path}")
+
+
+def main():
+    parser = argparse.ArgumentParser(description="Evaluate VLM model on benchmarks")
+    parser.add_argument("--config", type=str, default="configs/train_config.yaml", help="Path to config file")
+    parser.add_argument("--model_path", type=str, default=None, help="Path to fine-tuned model")
+    parser.add_argument("--output", type=str, default="results.json", help="Path to save results")
+    parser.add_argument("--max_samples", type=int, default=None, help="Max samples to evaluate")
+    args = parser.parse_args()
+
+    config = load_config(args.config)
+    model_path = args.model_path if args.model_path else config["model"]["base_model"]
+
+    print(f"Loading model and processor from {model_path}...")
+    model, processor = load_model_and_processor(model_path, config)
+
+    results = {}
+    benchmark_list = config["evaluation"]["benchmark_datasets"]
+
+    for benchmark in benchmark_list:
+        print(f"\nEvaluating on {benchmark}...")
+        results[benchmark] = evaluate_model(
+            model,
+            processor,
+            benchmark,
+            max_samples=args.max_samples
+        )
+        print(f"Accuracy on {benchmark}: {results[benchmark]['accuracy']:.4f}")
+
+    print("\n=== Final Results ===")
+    for benchmark, result in results.items():
+        print(f"{benchmark}: {result['accuracy']:.4f}")
+
+    save_results(results, args.output)
+
+
+if __name__ == "__main__":
+    main()

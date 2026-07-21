@@ -1,0 +1,60 @@
+model:
+  base_model: "Intel/llava-gemma-2b"
+  checkpoint_model: "deepvk/llava-gemma-2b-lora"
+  
+training:
+  output_dir: "./checkpoints"
+  num_train_epochs: 2
+  per_device_train_batch_size: 2
+  per_device_eval_batch_size: 2
+  gradient_accumulation_steps: 8
+  learning_rate: 2.0e-4
+  warmup_steps: 100
+  logging_steps: 10
+  save_steps: 500
+  eval_steps: 500
+  save_total_limit: 2
+  fp16: true
+  bf16: false
+
+lora:
+  r: 16
+  lora_alpha: 32
+  lora_dropout: 0.05
+  target_modules:
+    - "q_proj"
+    - "v_proj"
+    - "k_proj"
+    - "o_proj"
+    - "gate_proj"
+    - "up_proj"
+    - "down_proj"
+  bias: "none"
+  task_type: "CAUSAL_LM"
+
+quantization:
+  load_in_4bit: true
+  bnb_4bit_compute_dtype: "float16"
+  bnb_4bit_quant_type: "nf4"
+  bnb_4bit_use_double_quant: true
+
+dataset:
+  train_dataset: "deepvk/LLaVA-Instruct-ru"
+  eval_dataset: "deepvk/MMBench-ru"
+  max_samples: 50000
+  sample_size: 1000
+  image_size: 224
+  max_length: 512
+
+evaluation:
+  benchmark_datasets:
+    - "deepvk/MMBench-ru"
+    - "deepvk/GQA-ru"
+  metrics:
+    - "accuracy"
+    - "exact_match"
+
+wandb:
+  project: "vlm-russian-finetune"
+  entity: null
+  log_model: true
