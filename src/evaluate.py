@@ -1,6 +1,7 @@
 import argparse
 from io import BytesIO
 import json
+import re
 import yaml
 import requests
 from PIL import Image
@@ -17,7 +18,6 @@ def load_config(config_path):
 
 
 def _load_image(image_data):
-    """Загрузка изображения (URL или PIL)"""
     if isinstance(image_data, str):
         try:
             response = requests.get(image_data, timeout=10)
@@ -30,12 +30,22 @@ def _load_image(image_data):
 
 
 def normalize_answer(text):
-    """Приведение ответа к нижнему регистру и очистка от лишних символов"""
     return str(text).strip().lower().rstrip(".")
 
 
+def extract_option_letter(text):
+    """Парсит первую найденную букву A/B/C/D из ответа модели"""
+    match = re.search(r"\b([a-d])\b", text.lower())
+    if match:
+        return match.group(1)
+    # Если буква идет в начале ответа (например "A." или "A)")
+    match = re.search(r"^([a-d])[\.\)\s]", text.lower())
+    if match:
+        return match.group(1)
+    return text.strip().lower()
+
+
 def evaluate_model(model, processor, dataset_name, split="test", max_samples=None):
-    # Безопасное определение сплита датасета
     try:
         if "gqa" in dataset_name.lower():
             dataset_dict = load_dataset(dataset_name, "testdev_balanced_instructions")
@@ -50,10 +60,10 @@ def evaluate_model(model, processor, dataset_name, split="test", max_samples=Non
             target_split = "validation"
         elif "dev" in available_splits:
             target_split = "dev"
+        elif "testdev" in available_splits:
+            target_split = "testdev"
         elif "test" in available_splits:
             target_split = "test"
-        elif "train" in available_splits:
-            target_split = "train"
         else:
             target_split = available_splits[0]
 
@@ -70,7 +80,9 @@ def evaluate_model(model, processor, dataset_name, split="test", max_samples=Non
     references = []
     correct_count = 0
 
-    for item in tqdm(dataset, desc=f"Evaluating {dataset_name}"):
+    is_mmbench = "mmbench" in dataset_name.lower()
+
+    for idx, item in enumerate(tqdm(dataset, desc=f"Evaluating {dataset_name}")):
         question = item.get("question", item.get("text", item.get("prompt", "")))
         reference = item.get("answer", item.get("label", item.get("ground_truth", "")))
 
@@ -80,7 +92,13 @@ def evaluate_model(model, processor, dataset_name, split="test", max_samples=Non
         else:
             image = Image.new("RGB", (224, 224), color="white")
 
-        formatted_prompt = f"<start_of_turn>user\n<image>\n{question}<end_of_turn>\n<start_of_turn>model\n"
+        # Настраиваем системную инструкцию в зависимости от датасета
+        if is_mmbench:
+            prompt_text = f"{question}\nОтветь только одной буквой правильного варианта (A, B, C или D)."
+        else:
+            prompt_text = f"{question}\nОтветь максимально кратко (одним-двумя словами)."
+
+        formatted_prompt = f"<start_of_turn>user\n<image>\n{prompt_text}<end_of_turn>\n<start_of_turn>model\n"
 
         inputs = processor(
             text=formatted_prompt,
@@ -91,20 +109,20 @@ def evaluate_model(model, processor, dataset_name, split="test", max_samples=Non
         prompt_len = inputs["input_ids"].shape[1]
 
         with torch.no_grad():
-            outputs = model.generate(**inputs, max_new_tokens=50)
+            outputs = model.generate(**inputs, max_new_tokens=30)
             generated_tokens = outputs[0][prompt_len:]
             prediction = processor.decode(generated_tokens, skip_special_tokens=True)
 
-        norm_pred = normalize_answer(prediction)
         norm_ref = normalize_answer(reference)
 
-        if len(predictions) < 5:
-            print(f"\n[SAMPLE {len(predictions) + 1}]")
-            print(f"Question: {question[:100]}...")
-            print(f"Ref: '{reference}' (norm: '{norm_ref}')")
-            print(f"Pred: '{prediction}' (norm: '{norm_pred}')")
+        if is_mmbench:
+            norm_pred = extract_option_letter(prediction)
+            is_correct = (norm_pred == norm_ref)
+        else:
+            norm_pred = normalize_answer(prediction)
+            # Для GQA проверяем точное совпадение или вхождение первого слова
+            is_correct = (norm_ref == norm_pred) or (norm_pred.startswith(norm_ref))
 
-        is_correct = (norm_ref == norm_pred) or (norm_ref in norm_pred)
         if is_correct:
             correct_count += 1
 
