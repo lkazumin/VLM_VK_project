@@ -65,21 +65,27 @@ def evaluate_model(model, processor, dataset_name, split="test", max_samples=Non
     correct_count = 0
 
     for item in tqdm(dataset, desc=f"Evaluating {dataset_name}"):
-        # Извлекаем текст вопроса и эталонный ответ
         question = item.get("question", item.get("text", item.get("prompt", "")))
         reference = item.get("answer", item.get("label", item.get("ground_truth", "")))
 
-        # Извлекаем картинку
         image = None
         if "image" in item and item["image"] is not None:
             image = _load_image(item["image"])
         else:
             image = Image.new("RGB", (224, 224), color="white")
 
-        # Форматируем промпт
-        formatted_prompt = f"USER: <image>\n{question}\nASSISTANT:"
+        # Форматируем промпт через apply_chat_template для LLaVA-Gemma
+        conversation = [
+            {
+                "role": "user",
+                "content": [
+                    {"type": "image"},
+                    {"type": "text", "text": question},
+                ],
+            },
+        ]
+        formatted_prompt = processor.apply_chat_template(conversation, add_generation_prompt=True)
 
-        # Готовим мультимодальные тензоры
         inputs = processor(
             text=formatted_prompt,
             images=image,
@@ -90,14 +96,12 @@ def evaluate_model(model, processor, dataset_name, split="test", max_samples=Non
 
         with torch.no_grad():
             outputs = model.generate(**inputs, max_new_tokens=50)
-            # Отрезаем входной промпт, оставляя только новые сгенерированные токены
             generated_tokens = outputs[0][prompt_len:]
             prediction = processor.decode(generated_tokens, skip_special_tokens=True)
 
         norm_pred = normalize_answer(prediction)
         norm_ref = normalize_answer(reference)
 
-        # Проверка правильности
         is_correct = (norm_ref == norm_pred) or (norm_ref in norm_pred)
         if is_correct:
             correct_count += 1
@@ -124,7 +128,7 @@ def main():
     parser = argparse.ArgumentParser(description="Evaluate VLM model on benchmarks")
     parser.add_argument("--config", type=str, default="configs/train_config.yaml", help="Path to config file")
     parser.add_argument("--model_path", type=str, default=None, help="Path to fine-tuned model")
-    parser.add_argument("--output", type=str, default="results.json", help="Path to save results")
+    parser.add_argument("--output", type=str, default="baseline_results.json", help="Path to save results")
     parser.add_argument("--max_samples", type=int, default=None, help="Max samples to evaluate")
     args = parser.parse_args()
 
@@ -133,6 +137,10 @@ def main():
 
     print(f"Loading model and processor from {model_path}...")
     model, processor = load_model_and_processor(model_path, config)
+
+    # Патч патч-сайза для Llava-Gemma
+    if getattr(processor, "patch_size", None) is None:
+        processor.patch_size = 14
 
     results = {}
     benchmark_list = config["evaluation"]["benchmark_datasets"]
