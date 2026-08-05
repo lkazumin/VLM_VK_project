@@ -5,8 +5,8 @@ import torch
 from transformers import Trainer, TrainingArguments
 import wandb
 
-from dataset import LLaVADataset, VLMDataCollator
-from model import load_model_and_processor, setup_lora
+from src.dataset import LLaVADataset, VLMDataCollator
+from src.model import load_model_and_processor, setup_lora
 
 
 def load_config(config_path):
@@ -54,6 +54,10 @@ def train():
         max_length=config["dataset"].get("max_length", 512)
     )
 
+    # Проверка поддержки fp16/bf16 под T4 GPU
+    use_fp16 = config["training"].get("fp16", True) if torch.cuda.is_available() else False
+    use_bf16 = config["training"].get("bf16", False) and torch.cuda.is_bf16_supported()
+
     # Параметры обучения (TrainingArguments)
     training_args = TrainingArguments(
         output_dir=config["training"]["output_dir"],
@@ -66,8 +70,8 @@ def train():
         logging_steps=config["training"]["logging_steps"],
         save_steps=config["training"]["save_steps"],
         save_total_limit=config["training"]["save_total_limit"],
-        fp16=config["training"]["fp16"],
-        bf16=config["training"]["bf16"],
+        fp16=use_fp16,
+        bf16=use_bf16,
         report_to="wandb",
         logging_first_step=True,
         remove_unused_columns=False,
@@ -85,11 +89,10 @@ def train():
     print("\nStarting QLoRA Training...")
     trainer.train()
 
-
     output_dir = os.path.join(config["training"]["output_dir"], "final_adapter")
     print(f"\nSaving LoRA weights and processor to {output_dir}...")
 
-    model.save_pretrained(output_dir)
+    trainer.model.save_pretrained(output_dir)
     processor.save_pretrained(output_dir)
 
     wandb.finish()

@@ -15,12 +15,27 @@ class LLaVADataset(Dataset):
             sample_size=None,
             max_length=512
     ):
-        self.dataset = load_dataset(dataset_name, split=split)
+        # Безопасная загрузка датасета и определение сплита
+        try:
+            dataset_dict = load_dataset(dataset_name)
+            available_splits = list(dataset_dict.keys())
 
-        if sample_size and sample_size < len(self.dataset):
-            self.dataset = self.dataset.select(range(sample_size))
-        elif max_samples and max_samples < len(self.dataset):
-            self.dataset = self.dataset.select(range(max_samples))
+            if split in available_splits:
+                target_split = split
+            elif "train" in available_splits:
+                target_split = "train"
+            else:
+                target_split = available_splits[0]
+
+            self.dataset = dataset_dict[target_split]
+        except Exception as e:
+            print(f"Failed to load dataset {dataset_name}: {e}")
+            self.dataset = []
+
+        # Срез данных
+        effective_limit = sample_size or max_samples
+        if effective_limit and len(self.dataset) > effective_limit:
+            self.dataset = self.dataset.select(range(effective_limit))
 
         self.processor = processor
         self.max_length = max_length
@@ -41,22 +56,6 @@ class LLaVADataset(Dataset):
             return image_data.convert("RGB")
         return Image.new("RGB", (224, 224), color="white")
 
-    def __getitem__(self, idx):
-        item = self.dataset[idx]
-
-        image = None
-        if "image" in item and item["image"] is not None:
-            image = self._load_image(item["image"])
-
-        conversations = item.get("conversations", item.get("messages", []))
-        formatted_prompt = self.format_conversations(conversations)
-
-        return {
-            "image": image,
-            "prompt": formatted_prompt,
-            "id": item.get("id", idx)
-        }
-
     @staticmethod
     def format_conversations(conversations):
         """Форматирует роли под промпт для LLaVA"""
@@ -74,6 +73,22 @@ class LLaVADataset(Dataset):
 
         return "\n".join(text_parts)
 
+    def __getitem__(self, idx):
+        item = dict(self.dataset[idx])
+
+        image = None
+        if "image" in item and item["image"] is not None:
+            image = self._load_image(item["image"])
+
+        conversations = item.get("conversations", item.get("messages", []))
+        formatted_prompt = self.format_conversations(conversations)
+
+        return {
+            "image": image,
+            "prompt": formatted_prompt,
+            "id": item.get("id", idx)
+        }
+
 
 class VLMDataCollator:
     """Collator для токенизации текста и обработки картинок через processor"""
@@ -86,7 +101,7 @@ class VLMDataCollator:
         images = [item["image"] for item in batch if item["image"] is not None]
         prompts = [item["prompt"] for item in batch]
 
-        if images:
+        if images and len(images) == len(batch):
             inputs = self.processor(
                 text=prompts,
                 images=images,
@@ -104,5 +119,13 @@ class VLMDataCollator:
                 max_length=self.max_length
             )
 
-        inputs["labels"] = inputs["input_ids"].clone()
+        # Создаём маску labels
+        labels = inputs["input_ids"].clone()
+
+        # Маскируем паддинг-токены значением -100, чтобы не учить Loss на паддинге
+        pad_token_id = self.processor.tokenizer.pad_token_id
+        if pad_token_id is not None:
+            labels[labels == pad_token_id] = -100
+
+        inputs["labels"] = labels
         return inputs

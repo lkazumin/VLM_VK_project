@@ -10,10 +10,14 @@ from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
 def get_quantization_config(config):
     """Формирование конфига 4-битного квантования (QLoRA)"""
     if config.get("quantization", {}).get("load_in_4bit", False):
-        compute_dtype = getattr(
-            torch,
-            config["quantization"].get("bnb_4bit_compute_dtype", "float16")
-        )
+        dtype_str = config["quantization"].get("bnb_4bit_compute_dtype", "float16")
+
+        # Гарантируем корректный torch.dtype даже при передаче строки
+        if isinstance(dtype_str, str):
+            compute_dtype = getattr(torch, dtype_str.replace("torch.", ""), torch.float16)
+        else:
+            compute_dtype = dtype_str
+
         return BitsAndBytesConfig(
             load_in_4bit=True,
             bnb_4bit_compute_dtype=compute_dtype,
@@ -55,7 +59,7 @@ def load_model_and_processor(model_name, config=None):
 
 
 def setup_lora(model, config):
-    """Наложение LoRA-адаптеров на обучaемые слои"""
+    """Наложение LoRA-адаптеров на обучаемые слои"""
     lora_cfg = config["lora"]
 
     lora_config = LoraConfig(
@@ -67,7 +71,15 @@ def setup_lora(model, config):
         task_type=lora_cfg["task_type"]
     )
 
+    # Подготавливаем модель к k-bit обучению
     model = prepare_model_for_kbit_training(model)
+
+    # Замораживаем енкодер картинок (vision_tower), если он случайно раскоммичен
+    if hasattr(model, "vision_tower"):
+        for param in model.vision_tower.parameters():
+            param.requires_grad = False
+
+    # Накладываем PEFT LoRA
     model = get_peft_model(model, lora_config)
 
     print("\n=== Trainable Parameters Overview ===")

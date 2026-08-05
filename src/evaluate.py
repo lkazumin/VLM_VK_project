@@ -8,7 +8,7 @@ import torch
 from datasets import load_dataset
 from tqdm import tqdm
 
-from model import load_model_and_processor
+from src.model import load_model_and_processor
 
 
 def load_config(config_path):
@@ -31,15 +31,31 @@ def _load_image(image_data):
 
 def normalize_answer(text):
     """Приведение ответа к нижнему регистру и очистка от лишних символов"""
-    return text.strip().lower().rstrip(".")
+    return str(text).strip().lower().rstrip(".")
 
 
 def evaluate_model(model, processor, dataset_name, split="test", max_samples=None):
-    # Если сплит 'test' недоступен в датасете, заменяем на 'validation' или 'train'
+    # Безопасное определение сплита датасета
     try:
-        dataset = load_dataset(dataset_name, split=split)
-    except Exception:
-        dataset = load_dataset(dataset_name, split="validation" if split == "test" else "train")
+        dataset_dict = load_dataset(dataset_name)
+        available_splits = list(dataset_dict.keys())
+
+        if split in available_splits:
+            target_split = split
+        elif "validation" in available_splits:
+            target_split = "validation"
+        elif "dev" in available_splits:
+            target_split = "dev"
+        elif "train" in available_splits:
+            target_split = "train"
+        else:
+            target_split = available_splits[0]
+
+        dataset = dataset_dict[target_split]
+        print(f"Loaded split '{target_split}' for dataset {dataset_name}")
+    except Exception as e:
+        print(f"Error loading dataset {dataset_name}: {e}")
+        return {"accuracy": 0.0, "predictions": [], "references": []}
 
     if max_samples and max_samples < len(dataset):
         dataset = dataset.select(range(max_samples))
@@ -79,16 +95,15 @@ def evaluate_model(model, processor, dataset_name, split="test", max_samples=Non
             prediction = processor.decode(generated_tokens, skip_special_tokens=True)
 
         norm_pred = normalize_answer(prediction)
-        norm_ref = normalize_answer(str(reference))
+        norm_ref = normalize_answer(reference)
 
-        # Непосредственная проверка правильности
-        # Чекнем вхождение для гибкости (например, "красный" внутри "на фото красный шар")
+        # Проверка правильности
         is_correct = (norm_ref == norm_pred) or (norm_ref in norm_pred)
         if is_correct:
             correct_count += 1
 
-        predictions.append(prediction)
-        references.append(reference)
+        predictions.append(str(prediction))
+        references.append(str(reference))
 
     accuracy = correct_count / len(dataset) if len(dataset) > 0 else 0.0
 
