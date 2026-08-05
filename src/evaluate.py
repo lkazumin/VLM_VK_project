@@ -98,6 +98,12 @@ def evaluate_model(model, processor, dataset_name, split="test", max_samples=Non
         norm_pred = normalize_answer(prediction)
         norm_ref = normalize_answer(reference)
 
+        if len(predictions) < 5:
+            print(f"\n[SAMPLE {len(predictions) + 1}]")
+            print(f"Question: {question[:100]}...")
+            print(f"Ref: '{reference}' (norm: '{norm_ref}')")
+            print(f"Pred: '{prediction}' (norm: '{norm_pred}')")
+
         is_correct = (norm_ref == norm_pred) or (norm_ref in norm_pred)
         if is_correct:
             correct_count += 1
