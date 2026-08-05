@@ -91,7 +91,7 @@ class LLaVADataset(Dataset):
 class VLMDataCollator:
     """Collator для токенизации текста и обработки картинок через processor"""
 
-    def __init__(self, processor, max_length=512):
+    def __init__(self, processor, max_length=1024):
         self.processor = processor
         self.max_length = max_length
         if getattr(self.processor, "patch_size", None) is None:
@@ -106,17 +106,13 @@ class VLMDataCollator:
                 text=prompts,
                 images=images,
                 return_tensors="pt",
-                padding=True,
-                truncation=True,
-                max_length=self.max_length
+                padding=True
             )
         else:
             inputs = self.processor(
                 text=prompts,
                 return_tensors="pt",
-                padding=True,
-                truncation=True,
-                max_length=self.max_length
+                padding=True
             )
 
         labels = inputs["input_ids"].clone()
