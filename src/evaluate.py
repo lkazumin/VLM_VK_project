@@ -74,17 +74,8 @@ def evaluate_model(model, processor, dataset_name, split="test", max_samples=Non
         else:
             image = Image.new("RGB", (224, 224), color="white")
 
-        # Форматируем промпт через apply_chat_template для LLaVA-Gemma
-        conversation = [
-            {
-                "role": "user",
-                "content": [
-                    {"type": "image"},
-                    {"type": "text", "text": question},
-                ],
-            },
-        ]
-        formatted_prompt = processor.apply_chat_template(conversation, add_generation_prompt=True)
+        # Промпт в формате Gemma / LLaVA
+        formatted_prompt = f"<start_of_turn>user\n<image>\n{question}<end_of_turn>\n<start_of_turn>model\n"
 
         inputs = processor(
             text=formatted_prompt,
@@ -138,7 +129,7 @@ def main():
     print(f"Loading model and processor from {model_path}...")
     model, processor = load_model_and_processor(model_path, config)
 
-    # Патч патч-сайза для Llava-Gemma
+    # Патчим patch_size, если он не задан по дефолту
     if getattr(processor, "patch_size", None) is None:
         processor.patch_size = 14
 
