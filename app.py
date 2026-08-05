@@ -23,6 +23,10 @@ def initialize_vlm(config_path, adapter_path=None):
     print(f"Loading base model and processor: {base_model_name}...")
     model, processor = load_model_and_processor(base_model_name, config)
 
+    # 🛠 Фикс патч-сайза для LlavaProcessor
+    if getattr(processor, "patch_size", None) is None:
+        processor.patch_size = 14
+
     if adapter_path and os.path.exists(adapter_path):
         print(f"Loading LoRA adapter from {adapter_path}...")
         model = PeftModel.from_pretrained(model, adapter_path)
@@ -38,7 +42,8 @@ def generate_response(image, question, model, processor, max_new_tokens=200):
     if not question or not question.strip():
         return "⚠️ Пожалуйста, введите вопрос."
 
-    prompt = f"USER: <image>\n{question}\nASSISTANT:"
+    # 🛠 Используем ровно тот формат промпта, на котором модель обучалась
+    prompt = f"<start_of_turn>user\n<image>\n{question}<end_of_turn>\n<start_of_turn>model\n"
 
     inputs = processor(
         text=prompt,
@@ -89,7 +94,6 @@ def create_interface(model, processor):
             inputs=[image_input, question_input]
         )
 
-        # Обёртка для передачи встроенных параметров модели и процессора
         def respond(img, q):
             return generate_response(img, q, model, processor)
 
@@ -117,7 +121,7 @@ def main():
     model, processor = initialize_vlm(args.config, args.adapter)
 
     demo = create_interface(model, processor)
-    print("\n🚀 Launching Gradio Demo...")
+    print("\nLaunching Gradio Demo...")
     demo.launch(share=True)
 
 
