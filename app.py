@@ -37,10 +37,10 @@ def initialize_vlm(config_path, adapter_path=None):
 
 def generate_response(image, question, model, processor, max_new_tokens=200):
     if image is None:
-        return "⚠️ Пожалуйста, загрузите изображение."
+        return "Пожалуйста, загрузите изображение."
 
     if not question or not question.strip():
-        return "⚠️ Пожалуйста, введите вопрос."
+        return "Пожалуйста, введите вопрос."
 
     # 🛠 Используем ровно тот формат промпта, на котором модель обучалась
     prompt = f"<start_of_turn>user\n<image>\n{question}<end_of_turn>\n<start_of_turn>model\n"
@@ -68,8 +68,8 @@ def generate_response(image, question, model, processor, max_new_tokens=200):
 
 
 def create_interface(model, processor):
-    with gr.Blocks(title="🤖 VK VLM Russian Demo", theme=gr.themes.Soft()) as demo:
-        gr.Markdown("# 🤖 VLM Russian Demo (deepvk / Gemma-2B)")
+    with gr.Blocks(title="VK VLM Russian Demo", theme=gr.themes.Soft()) as demo:
+        gr.Markdown("# VLM Russian Demo (deepvk / Gemma-2B)")
         gr.Markdown("Загрузите изображение и задайте вопрос на русском языке к Visual-Language модели.")
 
         with gr.Row():
@@ -80,7 +80,7 @@ def create_interface(model, processor):
                     placeholder="Например: Что изображено на фото?",
                     lines=2
                 )
-                submit_btn = gr.Button("🚀 Отправить", variant="primary")
+                submit_btn = gr.Button("Отправить", variant="primary")
 
             with gr.Column(scale=1):
                 output_text = gr.Textbox(label="Ответ модели", lines=8)
