@@ -15,7 +15,6 @@ class LLaVADataset(Dataset):
             sample_size=None,
             max_length=512
     ):
-        # Безопасная загрузка датасета и определение сплита
         try:
             dataset_dict = load_dataset(dataset_name)
             available_splits = list(dataset_dict.keys())
@@ -32,7 +31,6 @@ class LLaVADataset(Dataset):
             print(f"Failed to load dataset {dataset_name}: {e}")
             self.dataset = []
 
-        # Срез данных
         effective_limit = sample_size or max_samples
         if effective_limit and len(self.dataset) > effective_limit:
             self.dataset = self.dataset.select(range(effective_limit))
@@ -58,7 +56,7 @@ class LLaVADataset(Dataset):
 
     @staticmethod
     def format_conversations(conversations):
-        """Форматирует роли под промпт для LLaVA"""
+        """Форматирует роли под промпт для LLaVA / Gemma"""
         text_parts = []
         for conv in conversations:
             role = conv.get("from", conv.get("role", "")).lower()
@@ -67,9 +65,9 @@ class LLaVADataset(Dataset):
             if role in ["human", "user"]:
                 if "<image>" not in value:
                     value = "<image>\n" + value
-                text_parts.append(f"USER: {value}")
+                text_parts.append(f"<start_of_turn>user\n{value}<end_of_turn>")
             elif role in ["gpt", "assistant"]:
-                text_parts.append(f"ASSISTANT: {value}")
+                text_parts.append(f"<start_of_turn>model\n{value}<end_of_turn>")
 
         return "\n".join(text_parts)
 
@@ -77,10 +75,10 @@ class LLaVADataset(Dataset):
         item = dict(self.dataset[idx])
 
         image = None
-        if "image" in item and item["image"] is not None:
+        if item.get("image") is not None:
             image = self._load_image(item["image"])
 
-        conversations = item.get("conversations", item.get("messages", []))
+        conversations = item.get("conversations") or item.get("messages") or []
         formatted_prompt = self.format_conversations(conversations)
 
         return {
@@ -96,6 +94,8 @@ class VLMDataCollator:
     def __init__(self, processor, max_length=512):
         self.processor = processor
         self.max_length = max_length
+        if getattr(self.processor, "patch_size", None) is None:
+            self.processor.patch_size = 14
 
     def __call__(self, batch):
         images = [item["image"] for item in batch if item["image"] is not None]
@@ -119,10 +119,8 @@ class VLMDataCollator:
                 max_length=self.max_length
             )
 
-        # Создаём маску labels
         labels = inputs["input_ids"].clone()
 
-        # Маскируем паддинг-токены значением -100, чтобы не учить Loss на паддинге
         pad_token_id = self.processor.tokenizer.pad_token_id
         if pad_token_id is not None:
             labels[labels == pad_token_id] = -100

@@ -55,6 +55,9 @@ def load_model_and_processor(model_name, config=None):
         trust_remote_code=True
     )
 
+    if getattr(processor, "patch_size", None) is None:
+        processor.patch_size = 14
+
     return model, processor
 
 
