@@ -37,7 +37,11 @@ def normalize_answer(text):
 def evaluate_model(model, processor, dataset_name, split="test", max_samples=None):
     # Безопасное определение сплита датасета
     try:
-        dataset_dict = load_dataset(dataset_name)
+        if "gqa" in dataset_name.lower():
+            dataset_dict = load_dataset(dataset_name, "testdev_balanced_instructions")
+        else:
+            dataset_dict = load_dataset(dataset_name)
+
         available_splits = list(dataset_dict.keys())
 
         if split in available_splits:
@@ -46,6 +50,8 @@ def evaluate_model(model, processor, dataset_name, split="test", max_samples=Non
             target_split = "validation"
         elif "dev" in available_splits:
             target_split = "dev"
+        elif "test" in available_splits:
+            target_split = "test"
         elif "train" in available_splits:
             target_split = "train"
         else:
@@ -74,7 +80,6 @@ def evaluate_model(model, processor, dataset_name, split="test", max_samples=Non
         else:
             image = Image.new("RGB", (224, 224), color="white")
 
-        # Промпт в формате Gemma / LLaVA
         formatted_prompt = f"<start_of_turn>user\n<image>\n{question}<end_of_turn>\n<start_of_turn>model\n"
 
         inputs = processor(
@@ -129,7 +134,6 @@ def main():
     print(f"Loading model and processor from {model_path}...")
     model, processor = load_model_and_processor(model_path, config)
 
-    # Патчим patch_size, если он не задан по дефолту
     if getattr(processor, "patch_size", None) is None:
         processor.patch_size = 14
 
